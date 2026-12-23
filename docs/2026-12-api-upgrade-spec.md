@@ -313,3 +313,21 @@ on `get_page_info`.
 | 6 | S11 bundled | Accepted: split into S11a and S11b with exact `skipped` values. |
 | 7 | S13 subjective, S14 bundled | Accepted: S13 checked by searches and a tool-count test; S14 split into S14a and S14b. |
 | 8 | S8/S12 are added scope | Partly accepted: both kept as declared intentional additions in separate commits, because Paul asked what's worth adding. |
+
+## Code review dispositions (2026-12-23)
+
+Codex ran twice and stalled both times: OpenAI requests timed out and the turn was
+interrupted at its deadline, with no findings. Gemini's daily spend cap had already been
+reached. The review was run on hf (`moonshotai/Kimi-K3`, class final) through
+`api-review-run`.
+
+| # | Finding | Disposition |
+|---|---|---|
+| 1 | Zero-source database reported as multi-source | Accepted: now an error. |
+| 2 | Unreadable parent database fails the whole `get_database` | Accepted: returns the data source with a note. |
+| 3 | Combined error claims a 404 that may not have happened | Accepted: names the second failure's status and code. |
+| 4 | `filter_properties` on degenerate schemas | Partly accepted: no param when the schema is empty. Rejected the per-entry `id` guard: every property in Notion's schema has an `id`. |
+| 5 | Legacy `restore_page` server test passes vacuously | Accepted: the mock uses `in_trash`, with both values tested. |
+| 6 | Stale `after` docstring | Accepted. |
+| 7 | `unknown_block_ids` can't be passed as `page_id` | Rejected: the docs say the endpoint "can also accept non-navigable block IDs from `unknown_block_ids`" (https://developers.notion.com/reference/retrieve-page-markdown). |
+| 8 | `restore_page` defaults `in_trash` to False | Rejected: the 2026-12-01 page object always has `in_trash`; passing through `None` would change the output type. |

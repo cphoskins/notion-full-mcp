@@ -457,10 +457,11 @@ class NotionClient:
                 raise
             try:
                 return None, self.get_data_source(id_)
-            except NotionAPIError:
+            except NotionAPIError as e2:
                 raise NotionAPIError(
                     e.status, e.code,
-                    f"{e.message} (not found as a data source either)",
+                    f"{e.message} (data source lookup also failed: "
+                    f"{e2.status} {e2.code})",
                     "GET", f"/databases/{id_}",
                 ) from e
 
@@ -490,16 +491,19 @@ class NotionClient:
     def describe_database(self, id_: str) -> tuple[dict, dict | None]:
         """Return (database, data source or None) for a database or data source ID.
 
-        The data source is None only for a database with several sources.
+        The data source is None only for a database with several sources. For
+        a data source whose parent database can't be read, the database is {}.
         """
         database, source = self._lookup_database(id_)
         if source is not None:
             parent_db = (source.get("parent") or {}).get("database_id")
-            return (self.get_database(parent_db) if parent_db else {}), source
-        try:
-            return database, self.get_data_source(self._single_source(database))
-        except ValueError:
+            try:
+                return (self.get_database(parent_db) if parent_db else {}), source
+            except NotionAPIError:
+                return {}, source
+        if len(database.get("data_sources") or []) > 1:
             return database, None
+        return database, self.get_data_source(self._single_source(database))
 
     def _page_parent(self, parent_id: str, parent_type: str) -> dict:
         """Parent object for creating or moving a page."""
@@ -543,9 +547,8 @@ class NotionClient:
         returns only the title.
         """
         source = self.resolve_data_source(database_id)
-        params = {
-            "filter_properties": [p["id"] for p in (source.get("properties") or {}).values()]
-        }
+        ids = [p["id"] for p in (source.get("properties") or {}).values()]
+        params = {"filter_properties": ids} if ids else None
         results: list[dict] = []
         cursor = None
         while True:
@@ -761,7 +764,8 @@ class NotionClient:
         """Insert blocks after a specific block as siblings.
 
         Finds the parent of the target block and uses the Notion API's
-        ``after`` parameter to insert new blocks immediately after it.
+        ``position`` (``after_block``) parameter to insert new blocks
+        immediately after it.
         """
         block = self.get_block(block_id)
         parent_id = block.get("parent", {}).get("block_id") or block.get("parent", {}).get("page_id")

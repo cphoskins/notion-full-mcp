@@ -344,3 +344,35 @@ def test_get_page_markdown(nc):
     assert out == {"markdown": "# Hi", "truncated": True, "unknown_block_ids": ["b1"]}
     fn = getattr(server.get_page_markdown, "fn", server.get_page_markdown)
     assert list(inspect.signature(fn).parameters) == ["page_id"]
+
+
+# ── Review fixes (hf/Kimi-K3, 2026-12-23) ───────────────────────────
+
+
+def test_zero_source_database_is_an_error(nc):
+    nc._get = fake_get({"/databases/db1": {**DB_ONE, "data_sources": []}})
+    out = run("get_database", "db1")
+    assert out["status"] == "error" and "no data sources" in out["message"]
+
+
+def test_unreadable_parent_database_still_returns_schema(nc):
+    nc._get = fake_get({"/databases/dsA": not_found("/databases/dsA"), "/data_sources/dsA": DS_A,
+                        "/databases/db1": NotionAPIError(403, "restricted_resource", "no", "GET", "/databases/db1")})
+    out = run("get_database", "dsA")
+    assert out["data_source_id"] == "dsA" and out["properties"] == {"Name": "title", "Status": "status"}
+    assert "parent database" in out["note"]
+
+
+def test_combined_error_names_the_second_failure(client):
+    client._get = fake_get({"/databases/x": not_found("/databases/x"),
+                            "/data_sources/x": NotionAPIError(403, "restricted_resource", "no", "GET", "/data_sources/x")})
+    with pytest.raises(NotionAPIError) as e:
+        client.resolve_data_source("x")
+    assert "403" in str(e.value) and "restricted_resource" in str(e.value)
+
+
+def test_no_filter_properties_param_when_schema_empty(client):
+    client.resolve_data_source = MagicMock(return_value={"id": "ds", "properties": {}})
+    client._post = MagicMock(return_value={"results": [], "has_more": False})
+    client.query_database_page("ds")
+    assert client._post.call_args.args[2] is None

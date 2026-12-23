@@ -1010,6 +1010,8 @@ def get_database(database_id: str) -> str:
             "created_time": db.get("created_time", ""),
             "last_edited_time": db.get("last_edited_time", ""),
         }
+        if not db:
+            out["note"] = "The parent database could not be read; showing the data source only."
         if source is None:
             out["note"] = (
                 "This database has several data sources. Call again with a "
