@@ -112,17 +112,31 @@ def main() -> int:
 
         @check("database row titles")
         def _():
-            db = c._post("/databases", {"parent": {"type": "page_id", "page_id": scratch}, "is_inline": True, "title": [{"type": "text", "text": {"content": "Live check DB"}}], "properties": {"Task name": {"title": {}}}})
+            db = c._post("/databases", {"parent": {"type": "page_id", "page_id": scratch}, "is_inline": True, "title": [{"type": "text", "text": {"content": "Live check DB"}}], "initial_data_source": {"properties": {"Task name": {"title": {}}}}})
             ids["db"] = db["id"]
             row = tool("create_page", db["id"], "Lorem row", parent_type="database_id")
             record("create_page title for database row", row.get("title") == "Lorem row", repr(row.get("title")))
             record("get_page_info title for database row", tool("get_page_info", row["id"])["title"] == "Lorem row")
             q = tool("query_database", db["id"])
             record("query_database reports truncated flag", q.get("count") == 1 and q.get("truncated") is False, f"count={q.get('count')} truncated={q.get('truncated')}")
-            record("get_database", tool("get_database", db["id"]).get("properties") == {"Task name": "title"})
+            info = tool("get_database", db["id"])
+            record("get_database", info.get("properties") == {"Task name": "title"} and len(info.get("data_sources", [])) == 1, str(info.get("data_sources")))
+            ds = info["data_source_id"]
+            by_ds = tool("get_database", ds)
+            record("get_database with a data source ID", by_ds.get("id") == db["id"] and by_ds.get("data_source_id") == ds, str(by_ds.get("status", "")))
+            record("query_database with a data source ID", tool("query_database", ds).get("count") == 1)
+            row2 = tool("create_page", ds, "Lorem row 2", parent_type="data_source_id")
+            record("create_page with a data source parent", row2.get("title") == "Lorem row 2", repr(row2.get("title")))
+            loose = tool("create_page", scratch, "Lorem loose page")
+            mv = tool("move_page", loose["id"], db["id"], parent_type="database_id")
+            record("move_page into a database", mv.get("status") == "ok" and (mv.get("parent") or {}).get("data_source_id") == ds, str(mv.get("parent") or mv.get("message")))
+            q = tool("query_database", db["id"])
+            record("query_database keeps every property", q.get("count") == 3 and all("Task name" in r["properties"] for r in q["results"]), f"count={q.get('count')}")
 
         @check("content and edits")
         def _():
+            gm = tool("get_page_markdown", scratch)
+            record("get_page_markdown", isinstance(gm.get("markdown"), str) and "truncated" in gm, str(gm.get("message", "")))
             blocks = [
                 {"type": "heading_1", "heading_1": {"rich_text": [{"type": "text", "text": {"content": "Lorem heading"}}]}},
                 {"type": "paragraph", "paragraph": {"rich_text": [{"type": "text", "text": {"content": "Lorem ipsum "}}, {"type": "text", "text": {"content": "dolor sit", "link": {"url": "https://example.com"}}, "annotations": {"bold": True}}, {"type": "text", "text": {"content": " amet 10–20 units."}}]}},
@@ -217,11 +231,11 @@ def main() -> int:
             source = Counter(types(c, a))
             r = tool("copy_page_to_parent", a, b)
             copy = Counter(types(c, r["new_page_id"]))
-            record("copy_page_to_parent copies every block and archives original", source == copy and r["skipped"] == {} and c.get_page(a)["archived"] is True, f"source={dict(source)} copy={dict(copy)}")
-            record("restore_page from trash", tool("restore_page", a).get("archived") is False and c.get_page(a)["archived"] is False)
-            c._post("/databases", {"parent": {"type": "page_id", "page_id": a}, "is_inline": True, "title": [{"type": "text", "text": {"content": "Nested DB"}}], "properties": {"Name": {"title": {}}}})
+            record("copy_page_to_parent copies every block and archives original", source == copy and r["skipped"] == {} and c.get_page(a)["in_trash"] is True, f"source={dict(source)} copy={dict(copy)}")
+            record("restore_page from trash", tool("restore_page", a).get("archived") is False and c.get_page(a)["in_trash"] is False)
+            c._post("/databases", {"parent": {"type": "page_id", "page_id": a}, "is_inline": True, "title": [{"type": "text", "text": {"content": "Nested DB"}}], "initial_data_source": {"properties": {"Name": {"title": {}}}}})
             r = tool("copy_page_to_parent", a, b)
-            record("copy with an uncopyable block keeps the original", r.get("skipped") == {"child_database": 1} and r.get("original_archived") is False and c.get_page(a)["archived"] is False, str({k: r.get(k) for k in ("skipped", "original_archived", "warning")}))
+            record("copy with an uncopyable block keeps the original", r.get("skipped") == {"child_database": 1} and r.get("original_archived") is False and c.get_page(a)["in_trash"] is False, str({k: r.get(k) for k in ("skipped", "original_archived", "warning")}))
             r = tool("update_page", b, title="page B2", icon_emoji="📦")
             record("update_page title/icon", tool("get_page_info", b)["title"] == "page B2")
 
@@ -253,7 +267,7 @@ def main() -> int:
             record("restore: full page order matches snapshot", after_types == before_types and r.get("out_of_order") == {}, f"out_of_order={r.get('out_of_order')}")
             kept_ids = [b["id"] for b in snapshot if NotionClient.unsupported_block_types([b])]
             record("restore: kept blocks are the same blocks", set(kept_ids) <= {b["id"] for b in c.get_block_children(scratch)})
-            record("restore: subpages and databases untouched", not any(c.get_page(ids[k])["archived"] for k in subpages) and c.get_database(ids["db"]).get("archived") is False)
+            record("restore: subpages and databases untouched", not any(c.get_page(ids[k])["in_trash"] for k in subpages) and c.get_database(ids["db"]).get("in_trash") is False)
             deep = [b for b in c.get_block_children(scratch) if b["type"] == "bulleted_list_item"][-1]
             table = [b for b in c.get_block_children(scratch) if b["type"] == "table"][-1]
             record("restore: 5-level list and 150-row table intact", bullet_chain(c, deep["id"]) == 5 and len(c.get_block_children(table["id"])) == 150)
@@ -280,7 +294,7 @@ def main() -> int:
             r = tool("restore_page_from_snapshot", lab, snap_path)
             record("restore: uploads saved file and restores subpage from trash", r.get("uploaded") == 1 and r.get("restored_from_trash") == {"child_page": 1} and r.get("skipped") == {}, str({k: r.get(k) for k in ("created", "uploaded", "restored_from_trash", "skipped", "out_of_order")}))
             record("restore: order matches snapshot", types(c, lab) == before and texts(c, lab) == ["lab one", "", "lab two", "", "lab three", "lab four"], str(types(c, lab)))
-            record("restore: subpage is the same page", c.get_page(sub)["archived"] is False and sub in [b["id"] for b in c.get_block_children(lab)])
+            record("restore: subpage is the same page", c.get_page(sub)["in_trash"] is False and sub in [b["id"] for b in c.get_block_children(lab)])
             new_image = [b for b in c.get_block_children(lab) if b["type"] == "image"][0]["id"]
             out = tool("download_image_block", new_image, f"{tmp}/back.png")
             record("restore: re-uploaded image has the original bytes", open(f"{tmp}/back.png", "rb").read() == open(png, "rb").read(), str(out.get("size")))
@@ -295,7 +309,7 @@ def main() -> int:
     finally:
         if scratch:
             c.update_page(scratch, archived=True)
-            print(f"CLEANUP: scratch page {scratch} archived={c.get_page(scratch).get('archived')}")
+            print(f"CLEANUP: scratch page {scratch} in_trash={c.get_page(scratch).get('in_trash')}")
     summary = Counter(status for _, status, _ in results)
     print("\nSUMMARY:", dict(summary))
     return 1 if summary.get("FAIL") else 0
