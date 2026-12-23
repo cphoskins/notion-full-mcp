@@ -827,15 +827,15 @@ def move_page(
     new_parent_id: str,
     parent_type: str = "page_id",
 ) -> str:
-    """Move a page under a new parent page.
+    """Move a page under a new parent page or into a database.
 
-    The page keeps its ID, content, comments and subpages. Only page parents
-    are supported; to place a page in a database use copy_page_to_parent.
+    The page keeps its ID, content, comments and subpages.
 
     Args:
         page_id: The page to move.
-        new_parent_id: The page that becomes the new parent.
-        parent_type: Must be "page_id".
+        new_parent_id: The new parent page, database or data source ID.
+        parent_type: "page_id" (default), "database_id" (a database with one
+            data source) or "data_source_id".
     """
     try:
         client = _get_client()

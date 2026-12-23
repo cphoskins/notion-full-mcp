@@ -600,7 +600,7 @@ class TestPagesAndBlocks:
         client.move_page("p", "parent")
         client._post.assert_called_once_with("/pages/p/move", {"parent": {"type": "page_id", "page_id": "parent"}})
         with pytest.raises(ValueError):
-            client.move_page("p", "db", parent_type="database_id")
+            client.move_page("p", "db", parent_type="block_id")
 
     def test_create_and_update_page_bodies(self, client):
         client._post = MagicMock(return_value={"id": "p"})

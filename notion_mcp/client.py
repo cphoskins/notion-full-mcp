@@ -214,20 +214,16 @@ class NotionClient:
         new_parent_id: str,
         parent_type: str = "page_id",
     ) -> dict:
-        """Move a page under a new parent page, keeping its ID and content.
+        """Move a page under a new parent, keeping its ID and content.
 
-        Uses ``POST /pages/{id}/move``. Only page parents are supported;
-        moving into a database is not implemented yet.
+        Uses ``POST /pages/{id}/move``. ``parent_type`` is "page_id",
+        "database_id" (a database with one data source) or "data_source_id".
         """
-        if parent_type != "page_id":
-            raise ValueError(
-                "move_page supports parent_type='page_id' only. To place a "
-                "page in a database, use copy_page_to_parent."
-            )
-        return self._post(
-            f"/pages/{page_id}/move",
-            {"parent": {"type": "page_id", "page_id": new_parent_id}},
-        )
+        if parent_type == "page_id":
+            parent = {"type": "page_id", "page_id": new_parent_id}
+        else:
+            parent = self._page_parent(new_parent_id, parent_type)
+        return self._post(f"/pages/{page_id}/move", {"parent": parent})
 
     def restore_page(self, page_id: str) -> dict:
         """Restore a page from trash by sending in_trash=False.

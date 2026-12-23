@@ -235,7 +235,7 @@ class TestPages:
     def test_move_restore_copy(self, nc):
         nc._post = MagicMock(return_value={"id": "p", "parent": {"page_id": "par"}})
         assert run("move_page", "p", "par")["parent"] == {"page_id": "par"}
-        assert run("move_page", "p", "db", parent_type="database_id")["status"] == "error"
+        assert run("move_page", "p", "db", parent_type="block_id")["status"] == "error"
         nc.restore_page = MagicMock(return_value={"id": "p", "archived": False})
         assert run("restore_page", "p")["archived"] is False
         nc.copy_page_to_parent = MagicMock(return_value={"status": "ok", "skipped": {}})

@@ -301,3 +301,30 @@ def test_old_snapshot_fields_not_written(client):
 def test_meeting_note_blocks_reported_unsupported(btype):
     block = {"type": btype, btype: {"title": [], "status": "notes_ready"}}
     assert dict(NotionClient.unsupported_block_types([block])) == {btype: 1}
+
+
+# ── S8: move into a database ────────────────────────────────────────
+
+
+class TestMoveIntoDatabase:
+    def test_page_parent_unchanged(self, client):
+        client._post = MagicMock(return_value={"id": "p"})
+        client.move_page("p", "par")
+        client._post.assert_called_once_with("/pages/p/move", {"parent": {"type": "page_id", "page_id": "par"}})
+
+    def test_database_parent_resolves(self, client):
+        client._get = fake_get({"/databases/db1": DB_ONE, "/data_sources/dsA": DS_A})
+        client._post = MagicMock(return_value={"id": "p"})
+        client.move_page("p", "db1", parent_type="database_id")
+        client._post.assert_called_once_with("/pages/p/move", {"parent": {"type": "data_source_id", "data_source_id": "dsA"}})
+
+    def test_data_source_parent_as_given(self, client):
+        client._post = MagicMock(return_value={"id": "p"})
+        client.move_page("p", "dsZ", parent_type="data_source_id")
+        client._post.assert_called_once_with("/pages/p/move", {"parent": {"type": "data_source_id", "data_source_id": "dsZ"}})
+
+    def test_other_parent_type_rejected(self, client):
+        client._post = MagicMock()
+        with pytest.raises(ValueError):
+            client.move_page("p", "x", parent_type="block_id")
+        client._post.assert_not_called()
