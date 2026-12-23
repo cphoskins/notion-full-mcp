@@ -434,6 +434,10 @@ class NotionClient:
             cursor = data.get("next_cursor")
         return comments
 
+    def get_page_markdown(self, page_id: str) -> dict:
+        """Get a page's content as Notion-flavored Markdown (v2)."""
+        return self._get(f"/pages/{page_id}/markdown")
+
     # ── Databases and data sources ───────────────────────────────────
 
     def get_database(self, database_id: str) -> dict:

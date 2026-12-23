@@ -328,3 +328,19 @@ class TestMoveIntoDatabase:
         with pytest.raises(ValueError):
             client.move_page("p", "x", parent_type="block_id")
         client._post.assert_not_called()
+
+
+# ── S12: get_page_markdown ──────────────────────────────────────────
+
+
+def test_get_page_markdown(nc):
+    import inspect
+
+    payload = {"object": "page_markdown", "markdown": "# Hi", "truncated": True, "unknown_block_ids": ["b1"]}
+    nc._http.request.return_value = response(200, payload)
+    out = run("get_page_markdown", page_id="pg1")
+    method, path = nc._http.request.call_args.args
+    assert (method, path) == ("GET", "/pages/pg1/markdown")
+    assert out == {"markdown": "# Hi", "truncated": True, "unknown_block_ids": ["b1"]}
+    fn = getattr(server.get_page_markdown, "fn", server.get_page_markdown)
+    assert list(inspect.signature(fn).parameters) == ["page_id"]

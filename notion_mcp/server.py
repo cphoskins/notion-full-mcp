@@ -153,6 +153,26 @@ def read_page_deep(
 
 
 @mcp.tool(annotations=READ_ONLY)
+def get_page_markdown(page_id: str) -> str:
+    """Read a page's content as Notion-flavored Markdown in one call.
+
+    Cheaper than read_page_deep for reading. ``truncated`` is true when large
+    content or permissions left some blocks out; their IDs are listed in
+    ``unknown_block_ids`` and each can be passed back as ``page_id``.
+    """
+    try:
+        client = _get_client()
+        data = client.get_page_markdown(page_id)
+        return json.dumps({
+            "markdown": data.get("markdown", ""),
+            "truncated": data.get("truncated", False),
+            "unknown_block_ids": data.get("unknown_block_ids", []),
+        }, indent=2)
+    except Exception as e:
+        return json.dumps({"status": "error", "message": str(e)})
+
+
+@mcp.tool(annotations=READ_ONLY)
 def list_block_children(block_id: str, include_text: bool = True) -> str:
     """List direct children of a block or page (shallow, no recursion).
 

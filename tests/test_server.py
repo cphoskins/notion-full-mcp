@@ -45,7 +45,7 @@ def test_all_tools_registered_and_documented():
     tools = asyncio.run(server.mcp.list_tools())
     names = {t.name for t in tools}
     assert names == {name for name, _ in ALL_TOOL_CALLS}
-    assert len(names) == 33
+    assert len(names) == 34
     assert all(t.description for t in tools)
 
 
@@ -57,6 +57,7 @@ def test_tool_annotations():
         "search_pages", "search", "get_page_info", "read_page_deep",
         "list_block_children", "list_comments", "get_database",
         "query_database", "get_self", "list_users", "get_block",
+        "get_page_markdown",
     }
     destructive = {name for name, a in tools.items() if a.destructiveHint}
     assert destructive == {
@@ -284,7 +285,7 @@ ALL_TOOL_CALLS = [
     ("create_page", ("par", "T")), ("update_page", ("p",)), ("move_page", ("p", "par")),
     ("restore_page", ("p",)), ("copy_page_to_parent", ("p", "par")),
     ("create_comment", ("p", "x")), ("list_comments", ("p",)), ("get_database", ("d",)),
-    ("query_database", ("d",)), ("get_self", ()), ("list_users", ()), ("get_block", ("b",)),
+    ("query_database", ("d",)), ("get_self", ()), ("list_users", ()), ("get_block", ("b",)), ("get_page_markdown", ("p",)),
 ]
 
 
