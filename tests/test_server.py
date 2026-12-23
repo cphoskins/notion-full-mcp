@@ -45,7 +45,7 @@ def test_all_tools_registered_and_documented():
     tools = asyncio.run(server.mcp.list_tools())
     names = {t.name for t in tools}
     assert names == {name for name, _ in ALL_TOOL_CALLS}
-    assert len(names) == 33
+    assert len(names) == 34
     assert all(t.description for t in tools)
 
 
@@ -57,6 +57,7 @@ def test_tool_annotations():
         "search_pages", "search", "get_page_info", "read_page_deep",
         "list_block_children", "list_comments", "get_database",
         "query_database", "get_self", "list_users", "get_block",
+        "get_page_markdown",
     }
     destructive = {name for name, a in tools.items() if a.destructiveHint}
     assert destructive == {
@@ -91,7 +92,7 @@ class TestSearchAndInfo:
         assert run("get_page_info", "row1")["title"] == "Call Boris"
 
     def test_get_database_and_query(self, nc):
-        nc.get_database = MagicMock(return_value={"id": "db", "title": [{"plain_text": "Todo"}], "properties": {"Task name": {"type": "title"}}})
+        nc.describe_database = MagicMock(return_value=({"id": "db", "title": [{"plain_text": "Todo"}]}, {"id": "ds", "properties": {"Task name": {"type": "title"}}}))
         assert run("get_database", "db")["properties"] == {"Task name": "title"}
         nc.query_database_page = MagicMock(return_value=([ROW], True))
         out = run("query_database", "db", filter_json='{"a": 1}', sorts_json='[{"b": 2}]')
@@ -235,9 +236,11 @@ class TestPages:
     def test_move_restore_copy(self, nc):
         nc._post = MagicMock(return_value={"id": "p", "parent": {"page_id": "par"}})
         assert run("move_page", "p", "par")["parent"] == {"page_id": "par"}
-        assert run("move_page", "p", "db", parent_type="database_id")["status"] == "error"
-        nc.restore_page = MagicMock(return_value={"id": "p", "archived": False})
+        assert run("move_page", "p", "db", parent_type="block_id")["status"] == "error"
+        nc.restore_page = MagicMock(return_value={"id": "p", "in_trash": False})
         assert run("restore_page", "p")["archived"] is False
+        nc.restore_page = MagicMock(return_value={"id": "p", "in_trash": True})
+        assert run("restore_page", "p")["archived"] is True
         nc.copy_page_to_parent = MagicMock(return_value={"status": "ok", "skipped": {}})
         assert run("copy_page_to_parent", "p", "par", archive_original=False)["status"] == "ok"
         assert nc.copy_page_to_parent.call_args.kwargs["archive_original"] is False
@@ -284,7 +287,7 @@ ALL_TOOL_CALLS = [
     ("create_page", ("par", "T")), ("update_page", ("p",)), ("move_page", ("p", "par")),
     ("restore_page", ("p",)), ("copy_page_to_parent", ("p", "par")),
     ("create_comment", ("p", "x")), ("list_comments", ("p",)), ("get_database", ("d",)),
-    ("query_database", ("d",)), ("get_self", ()), ("list_users", ()), ("get_block", ("b",)),
+    ("query_database", ("d",)), ("get_self", ()), ("list_users", ()), ("get_block", ("b",)), ("get_page_markdown", ("p",)),
 ]
 
 

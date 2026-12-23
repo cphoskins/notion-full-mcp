@@ -12,7 +12,7 @@ from urllib.parse import unquote, urlsplit
 import httpx
 
 NOTION_API_BASE = "https://api.notion.com/v1"
-NOTION_VERSION = "2022-06-28"
+NOTION_VERSION = "2026-12-01"
 RATE_LIMIT_DELAY = 0.05  # 50ms between requests
 BATCH_SIZE = 100  # Notion max children per append
 MAX_NESTING = 2  # Notion max levels of nested children per request
@@ -119,7 +119,9 @@ class NotionClient:
     def _get(self, path: str, params: dict | None = None) -> dict:
         return self._request("GET", path, params=params)
 
-    def _post(self, path: str, body: dict) -> dict:
+    def _post(self, path: str, body: dict, params: dict | None = None) -> dict:
+        if params:
+            return self._request("POST", path, json=body, params=params)
         return self._request("POST", path, json=body)
 
     def _patch(self, path: str, body: dict) -> dict:
@@ -154,9 +156,10 @@ class NotionClient:
         """Create a new page under a parent page or database.
 
         Args:
-            parent_id: ID of the parent page or database.
+            parent_id: ID of the parent page, database or data source.
             title: Page title text.
-            parent_type: Either "page_id" or "database_id".
+            parent_type: "page_id", "database_id" (resolved to its single data
+                source) or "data_source_id".
             children: Optional list of block objects to include as initial content.
             icon: Optional emoji character for the page icon.
             cover_url: Optional external URL for the page cover image.
@@ -171,7 +174,7 @@ class NotionClient:
         if extra_properties:
             properties.update(extra_properties)
         body: dict[str, Any] = {
-            "parent": {parent_type: parent_id},
+            "parent": self._page_parent(parent_id, parent_type),
             "properties": properties,
         }
         if icon:
@@ -202,7 +205,7 @@ class NotionClient:
         if cover_url is not None:
             body["cover"] = {"type": "external", "external": {"url": cover_url}}
         if archived is not None:
-            body["archived"] = archived
+            body["in_trash"] = archived
         return self._patch(f"/pages/{page_id}", body)
 
     def move_page(
@@ -211,23 +214,19 @@ class NotionClient:
         new_parent_id: str,
         parent_type: str = "page_id",
     ) -> dict:
-        """Move a page under a new parent page, keeping its ID and content.
+        """Move a page under a new parent, keeping its ID and content.
 
-        Uses ``POST /pages/{id}/move``. Only page parents are supported;
-        moving into a database is not implemented yet.
+        Uses ``POST /pages/{id}/move``. ``parent_type`` is "page_id",
+        "database_id" (a database with one data source) or "data_source_id".
         """
-        if parent_type != "page_id":
-            raise ValueError(
-                "move_page supports parent_type='page_id' only. To place a "
-                "page in a database, use copy_page_to_parent."
-            )
-        return self._post(
-            f"/pages/{page_id}/move",
-            {"parent": {"type": "page_id", "page_id": new_parent_id}},
-        )
+        if parent_type == "page_id":
+            parent = {"type": "page_id", "page_id": new_parent_id}
+        else:
+            parent = self._page_parent(new_parent_id, parent_type)
+        return self._post(f"/pages/{page_id}/move", {"parent": parent})
 
     def restore_page(self, page_id: str) -> dict:
-        """Restore a page from trash by sending archived=False.
+        """Restore a page from trash by sending in_trash=False.
 
         This is the explicit counterpart to ``delete_block(page_id)`` which
         archives a page (moves it to trash). ``update_page`` has a safety
@@ -237,7 +236,7 @@ class NotionClient:
         Cascades automatically restore direct-child pages and blocks that
         were archived as part of the same delete cascade.
         """
-        return self._patch(f"/pages/{page_id}", {"archived": False})
+        return self._patch(f"/pages/{page_id}", {"in_trash": False})
 
     def copy_page_to_parent(
         self,
@@ -318,14 +317,14 @@ class NotionClient:
         except Exception:
             # Do not leave a half-written copy behind; the original is intact.
             try:
-                self._patch(f"/pages/{new_page_id}", {"archived": True})
+                self._patch(f"/pages/{new_page_id}", {"in_trash": True})
             except NotionAPIError:
                 pass
             raise
 
         archived = archive_original and not skipped
         if archived:
-            self._patch(f"/pages/{page_id}", {"archived": True})
+            self._patch(f"/pages/{page_id}", {"in_trash": True})
 
         result = {
             "status": "ok",
@@ -435,11 +434,88 @@ class NotionClient:
             cursor = data.get("next_cursor")
         return comments
 
-    # ── Databases ────────────────────────────────────────────────────
+    def get_page_markdown(self, page_id: str) -> dict:
+        """Get a page's content as Notion-flavored Markdown (v2)."""
+        return self._get(f"/pages/{page_id}/markdown")
+
+    # ── Databases and data sources ───────────────────────────────────
 
     def get_database(self, database_id: str) -> dict:
-        """Get metadata and schema for a Notion database."""
+        """Get a database container (title, url, ``data_sources``)."""
         return self._get(f"/databases/{database_id}")
+
+    def get_data_source(self, data_source_id: str) -> dict:
+        """Get a data source, including its property schema."""
+        return self._get(f"/data_sources/{data_source_id}")
+
+    def _lookup_database(self, id_: str) -> tuple[dict | None, dict | None]:
+        """Return (database, None) for a database ID, (None, data source) otherwise."""
+        try:
+            return self.get_database(id_), None
+        except NotionAPIError as e:
+            if e.status != 404 or e.code != "object_not_found":
+                raise
+            try:
+                return None, self.get_data_source(id_)
+            except NotionAPIError as e2:
+                raise NotionAPIError(
+                    e.status, e.code,
+                    f"{e.message} (data source lookup also failed: "
+                    f"{e2.status} {e2.code})",
+                    "GET", f"/databases/{id_}",
+                ) from e
+
+    @staticmethod
+    def _single_source(database: dict) -> str:
+        sources = database.get("data_sources") or []
+        if len(sources) == 1:
+            return sources[0]["id"]
+        if not sources:
+            raise ValueError(f"Database {database.get('id')} has no data sources.")
+        listing = ", ".join(f"{s.get('name') or '(untitled)'} ({s['id']})" for s in sources)
+        raise ValueError(
+            f"Database {database.get('id')} has {len(sources)} data sources: "
+            f"{listing}. Pass one of these data source IDs instead."
+        )
+
+    def resolve_data_source(self, id_: str) -> dict:
+        """Resolve a database ID or data source ID to a data source object.
+
+        A database with several data sources raises ``ValueError`` listing them.
+        """
+        database, source = self._lookup_database(id_)
+        if source is not None:
+            return source
+        return self.get_data_source(self._single_source(database))
+
+    def describe_database(self, id_: str) -> tuple[dict, dict | None]:
+        """Return (database, data source or None) for a database or data source ID.
+
+        The data source is None only for a database with several sources. For
+        a data source whose parent database can't be read, the database is {}.
+        """
+        database, source = self._lookup_database(id_)
+        if source is not None:
+            parent_db = (source.get("parent") or {}).get("database_id")
+            try:
+                return (self.get_database(parent_db) if parent_db else {}), source
+            except NotionAPIError:
+                return {}, source
+        if len(database.get("data_sources") or []) > 1:
+            return database, None
+        return database, self.get_data_source(self._single_source(database))
+
+    def _page_parent(self, parent_id: str, parent_type: str) -> dict:
+        """Parent object for creating or moving a page."""
+        if parent_type == "page_id":
+            return {"page_id": parent_id}
+        if parent_type == "database_id":
+            parent_id = self.resolve_data_source(parent_id)["id"]
+        elif parent_type != "data_source_id":
+            raise ValueError(
+                f"parent_type must be page_id, database_id or data_source_id, not {parent_type!r}"
+            )
+        return {"type": "data_source_id", "data_source_id": parent_id}
 
     QUERY_MAX_ITEMS = 500
 
@@ -464,7 +540,15 @@ class NotionClient:
         sorts: list | None = None,
         page_size: int = 100,
     ) -> tuple[list[dict], bool]:
-        """Like ``query_database`` but also returns whether rows were cut off."""
+        """Like ``query_database`` but also returns whether rows were cut off.
+
+        ``database_id`` may be a database ID (with one data source) or a data
+        source ID. Every property is requested, since 2026-12-01 otherwise
+        returns only the title.
+        """
+        source = self.resolve_data_source(database_id)
+        ids = [p["id"] for p in (source.get("properties") or {}).values()]
+        params = {"filter_properties": ids} if ids else None
         results: list[dict] = []
         cursor = None
         while True:
@@ -475,7 +559,7 @@ class NotionClient:
                 body["sorts"] = sorts
             if cursor:
                 body["start_cursor"] = cursor
-            data = self._post(f"/databases/{database_id}/query", body)
+            data = self._post(f"/data_sources/{source['id']}/query", body, params)
             results.extend(data.get("results", []))
             has_more = bool(data.get("has_more"))
             if not has_more or len(results) >= self.QUERY_MAX_ITEMS:
@@ -517,14 +601,17 @@ class NotionClient:
 
         Args:
             query: Text to search for.
-            filter_type: "page", "database", or None (returns both).
+            filter_type: "page", "data_source" ("database" is an alias), or
+                None (returns both).
             page_size: Maximum number of results to return.
         """
         body: dict[str, Any] = {
             "query": query,
             "page_size": max(1, min(page_size, 100)),
         }
-        if filter_type in ("page", "database"):
+        if filter_type == "database":
+            filter_type = "data_source"
+        if filter_type in ("page", "data_source"):
             body["filter"] = {"property": "object", "value": filter_type}
         return self._post("/search", body).get("results", [])
 
@@ -592,10 +679,9 @@ class NotionClient:
         for i in range(0, len(children), BATCH_SIZE):
             batch = children[i : i + BATCH_SIZE]
             body: dict[str, Any] = {"children": batch}
-            if created and (after or at_start):
-                body["after"] = created[-1]["id"]
-            elif after:
-                body["after"] = after
+            anchor = created[-1]["id"] if created and (after or at_start) else after
+            if anchor:
+                body["position"] = {"type": "after_block", "after_block": {"id": anchor}}
             elif at_start:
                 body["position"] = {"type": "start"}
             data = self._patch(f"/blocks/{parent_id}/children", body)
@@ -678,7 +764,8 @@ class NotionClient:
         """Insert blocks after a specific block as siblings.
 
         Finds the parent of the target block and uses the Notion API's
-        ``after`` parameter to insert new blocks immediately after it.
+        ``position`` (``after_block``) parameter to insert new blocks
+        immediately after it.
         """
         block = self.get_block(block_id)
         parent_id = block.get("parent", {}).get("block_id") or block.get("parent", {}).get("page_id")
@@ -1522,12 +1609,12 @@ class NotionClient:
         try:
             live = self.get_block(block_id)
             parent_id = (live.get("parent") or {}).get("page_id", "")
-            if not live.get("archived") or parent_id.replace("-", "") != page_id.replace("-", ""):
+            if not live.get("in_trash") or parent_id.replace("-", "") != page_id.replace("-", ""):
                 return False
             if live.get("type") == "child_page":
                 self.restore_page(block_id)
             else:
-                self._patch(f"/blocks/{block_id}", {"archived": False})
+                self._patch(f"/blocks/{block_id}", {"in_trash": False})
         except NotionAPIError:
             return False
         return True

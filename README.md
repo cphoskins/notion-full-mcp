@@ -3,6 +3,18 @@
 
 Notion MCP server with deep page reading, surgical block editing, safe snapshot/restore, file uploads (Notion-hosted images and PDFs), table row manipulation, page move and copy, and page restore from trash.
 
+## Unreleased
+
+- **Notion API `2026-12-01`.** Requests use the latest Notion API version (was `2022-06-28`).
+- **Databases with several data sources work.** `get_database`, `query_database`, `create_page` and `copy_page_to_parent` take a database ID or a data source ID. `get_database` lists a database's data sources; a database with more than one needs a data source ID for queries and new rows, and the error lists the IDs.
+- **`move_page` into a database.** `parent_type` may be `database_id` or `data_source_id`.
+- **New `get_page_markdown`.** Reads a page as Notion-flavored Markdown in one call.
+- **`search` filters on `data_source`.** `database` is still accepted and means the same.
+- **Behaviour changes from Notion's API you may notice:**
+  - A status filter `equals` / `does_not_equal` matches option names only. To match a status group (such as "In progress"), use `group_equals` / `group_does_not_equal`.
+  - Writing more than one entry to a files or people property limited to one now fails with Notion's `validation_error`.
+  - Unnamed users come back from `list_users` with an empty `name`.
+
 ## What's new in v0.5.1
 
 - **Tool annotations.** Every tool declares whether it is read-only, additive or destructive, so MCP clients can decide what to run without asking.
@@ -86,7 +98,7 @@ Or for local development:
 }
 ```
 
-## Tools (33)
+## Tools (34)
 
 ### Search & Pages
 
@@ -97,7 +109,7 @@ Or for local development:
 | `get_page_info` | Get page metadata (title, parent, dates, URL) |
 | `create_page` | Create a new page under a parent page or database |
 | `update_page` | Update a page's title, icon, or archive status |
-| `move_page` | Move a page under a new parent page, keeping its ID and content |
+| `move_page` | Move a page under a new parent page or into a database, keeping its ID and content |
 | `restore_page` | Restore a page (and its cascade-archived children) from trash |
 | `copy_page_to_parent` | Recreate a page under a new parent page or database. Archives the original only when every block was copied |
 
@@ -106,6 +118,7 @@ Or for local development:
 | Tool | Description |
 |------|-------------|
 | `read_page_deep` | Read page with all nested children (recursive) |
+| `get_page_markdown` | Read a page as Notion-flavored Markdown in one call |
 | `list_block_children` | List direct children of a block or page |
 | `get_block` | Get a single block by ID |
 
@@ -142,8 +155,8 @@ Or for local development:
 
 | Tool | Description |
 |------|-------------|
-| `get_database` | Get database metadata and schema |
-| `query_database` | Query a database with filters and sorts |
+| `get_database` | Get a database's data sources and property schema (takes a database or data source ID) |
+| `query_database` | Query a database or data source with filters and sorts |
 
 ### Users
 
@@ -180,7 +193,7 @@ Or for local development:
 
 Every tool carries MCP annotations so a client can decide what is safe to run without asking:
 
-- **Read-only (11):** search, page and block reads, comments list, database reads and user lookups.
+- **Read-only (12):** search, page, markdown and block reads, comments list, database reads and user lookups.
 - **Adds without loss (13):** inserts, appends, uploads, page and comment creation, `move_page`, `restore_page`, and the two tools that write local files (`snapshot_page`, `download_image_block`).
 - **Marked destructive (9):** `update_block_text`, `update_block_rich_text`, `find_replace_in_block`, `update_table_cell`, `replace_image_block`, `delete_block`, `update_page`, `copy_page_to_parent` and `restore_page_from_snapshot`. They overwrite, delete or archive existing content.
 
@@ -197,7 +210,7 @@ Every tool carries MCP annotations so a client can decide what is safe to run wi
 - **Snapshots:** record subpages and inline databases as blocks, without their own content. Notion-hosted files are saved only with `include_files`; otherwise the snapshot holds links that expire within the hour.
 - **Queries:** `query_database` returns at most 500 rows and sets `truncated` when more matched.
 - **Find/replace:** matches within one formatting run. A phrase that spans a bold or link boundary is reported as not found.
-- **API version:** requests use Notion API version `2022-06-28`.
+- **API version:** requests use Notion API version `2026-12-01`.
 
 ## Configuration
 
