@@ -91,7 +91,7 @@ class TestSearchAndInfo:
         assert run("get_page_info", "row1")["title"] == "Call Boris"
 
     def test_get_database_and_query(self, nc):
-        nc.get_database = MagicMock(return_value={"id": "db", "title": [{"plain_text": "Todo"}], "properties": {"Task name": {"type": "title"}}})
+        nc.describe_database = MagicMock(return_value=({"id": "db", "title": [{"plain_text": "Todo"}]}, {"id": "ds", "properties": {"Task name": {"type": "title"}}}))
         assert run("get_database", "db")["properties"] == {"Task name": "title"}
         nc.query_database_page = MagicMock(return_value=([ROW], True))
         out = run("query_database", "db", filter_json='{"a": 1}', sorts_json='[{"b": 2}]')

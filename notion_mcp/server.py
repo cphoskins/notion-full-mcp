@@ -72,16 +72,17 @@ def search(
     filter_type: str = "",
     max_results: int = 10,
 ) -> str:
-    """Search Notion pages and/or databases.
+    """Search Notion pages and/or data sources (database tables).
 
     Args:
         query: Text to search for.
-        filter_type: Restrict results to "page", "database", or "" for both.
+        filter_type: Restrict results to "page", "data_source" ("database" is
+            accepted as an alias), or "" for both.
         max_results: Maximum number of results to return.
     """
     try:
         client = _get_client()
-        ft = filter_type if filter_type in ("page", "database") else None
+        ft = filter_type if filter_type in ("page", "data_source", "database") else None
         items = client.search(query, filter_type=ft, page_size=max_results)
         results = []
         for item in items:
@@ -89,7 +90,7 @@ def search(
             if obj_type == "page":
                 title = page_title(item)
             else:
-                # database — title is a top-level list of rich text
+                # data source (or database): title is top-level rich text
                 title = "".join(
                     t.get("plain_text", "") for t in item.get("title", [])
                 )
@@ -732,9 +733,10 @@ def create_page(
     """Create a new Notion page under a parent page or database.
 
     Args:
-        parent_id: ID of the parent page or database.
+        parent_id: ID of the parent page, database or data source.
         title: Title for the new page.
-        parent_type: "page_id" (default) or "database_id".
+        parent_type: "page_id" (default), "database_id" (a database with one
+            data source) or "data_source_id".
         icon_emoji: Optional emoji character to use as the page icon.
         children_json: Optional JSON array of block objects for initial content.
         properties_json: Optional JSON object of additional database properties to set.
@@ -868,7 +870,7 @@ def restore_page(page_id: str) -> str:
         return json.dumps({
             "status": "ok",
             "id": result["id"],
-            "archived": result.get("archived", False),
+            "archived": result.get("in_trash", False),
             "in_trash": result.get("in_trash", False),
         })
     except Exception as e:
@@ -903,8 +905,9 @@ def copy_page_to_parent(
 
     Args:
         page_id: The source page to copy.
-        new_parent_id: The target parent page or database ID.
-        parent_type: "page_id" (default) or "database_id".
+        new_parent_id: The target parent page, database or data source ID.
+        parent_type: "page_id" (default), "database_id" (a database with one
+            data source) or "data_source_id".
         archive_original: If True (default), archive the source page after
             the copy completes. Set False to keep both copies side-by-side.
     """
@@ -961,21 +964,38 @@ def list_comments(block_id: str) -> str:
 
 @mcp.tool(annotations=READ_ONLY)
 def get_database(database_id: str) -> str:
-    """Get metadata and schema for a Notion database."""
+    """Get a Notion database: its data sources and their property schema.
+
+    Args:
+        database_id: A database ID or a data source ID. For a database with
+            several data sources, ``properties`` is null; call again with one
+            of the listed data source IDs.
+    """
     try:
         client = _get_client()
-        db = client.get_database(database_id)
+        db, source = client.describe_database(database_id)
         title = "".join(t.get("plain_text", "") for t in db.get("title", []))
-        return json.dumps({
-            "id": db["id"],
+        out = {
+            "id": db.get("id", ""),
             "title": title,
             "url": db.get("url", ""),
+            "data_sources": [
+                {"id": d["id"], "name": d.get("name", "")}
+                for d in db.get("data_sources", [])
+            ],
+            "data_source_id": source["id"] if source else None,
             "properties": {
-                k: v.get("type") for k, v in db.get("properties", {}).items()
-            },
+                k: v.get("type") for k, v in source.get("properties", {}).items()
+            } if source else None,
             "created_time": db.get("created_time", ""),
             "last_edited_time": db.get("last_edited_time", ""),
-        }, indent=2)
+        }
+        if source is None:
+            out["note"] = (
+                "This database has several data sources. Call again with a "
+                "data source ID to see its properties."
+            )
+        return json.dumps(out, indent=2)
     except Exception as e:
         return json.dumps({"status": "error", "message": str(e)})
 
@@ -990,10 +1010,13 @@ def query_database(
     """Query a Notion database with optional filters and sorts.
 
     Args:
-        database_id: The database to query.
+        database_id: A database ID (with one data source) or a data source ID.
         filter_json: JSON string for a Notion filter object. Leave empty for no filter.
         sorts_json: JSON string for a Notion sorts array. Leave empty for no sorting.
         page_size: Maximum rows per page fetch (max 100).
+
+    Status filters: ``equals`` matches option names only; use
+    ``group_equals`` / ``group_does_not_equal`` for status groups.
 
     Returns at most 500 rows. ``truncated`` is true when more rows matched;
     narrow the filter to see the rest.
@@ -1041,7 +1064,7 @@ def list_users() -> str:
         results = [
             {
                 "id": u["id"],
-                "name": u.get("name", ""),
+                "name": u.get("name") or "",
                 "type": u.get("type", ""),
                 "avatar_url": u.get("avatar_url", ""),
             }

@@ -79,7 +79,7 @@ class FakeNotion:
         for kids in self.children.values():
             for k in kids:
                 if k["id"] == block_id:
-                    self.trash[block_id] = {**k, "archived": True, "parent": {"page_id": "page"}}
+                    self.trash[block_id] = {**k, "in_trash": True, "parent": {"page_id": "page"}}
             kids[:] = [k for k in kids if k["id"] != block_id]
 
     def get_block(self, block_id):
@@ -88,14 +88,14 @@ class FakeNotion:
         for kids in self.children.values():
             for k in kids:
                 if k["id"] == block_id:
-                    return {**k, "archived": False, "parent": {"page_id": "page"}}
+                    return {**k, "in_trash": False, "parent": {"page_id": "page"}}
         raise NotionAPIError(404, "object_not_found", "gone", "GET", "/x")
 
     def untrash(self, block_id):
         """Notion returns a block restored from trash to the end of its parent."""
         block = self.trash.pop(block_id)
         self.untrashed.append(block_id)
-        self.children["page"].append({k: v for k, v in block.items() if k not in ("archived", "parent")})
+        self.children["page"].append({k: v for k, v in block.items() if k not in ("in_trash", "parent")})
         return block
 
     def order(self, parent="page"):
@@ -413,7 +413,7 @@ class TestRestoreOrder:
 
 class TestRestoreFromTrash:
     def _trashed(self, fake, block, parent="page"):
-        fake.trash[block["id"]] = {**block, "archived": True, "parent": {"page_id": parent}}
+        fake.trash[block["id"]] = {**block, "in_trash": True, "parent": {"page_id": parent}}
 
     def test_trashed_blocks_come_back(self, client):
         fake = FakeNotion(client, [para("old", "o1")])
@@ -534,7 +534,7 @@ class TestSnapshotFiles:
     def test_oversized_or_rejected_upload_falls_back(self, client, tmp_path, monkeypatch):
         _, path = self._snapshot(client, tmp_path, monkeypatch, [hosted("img")])
         fake = FakeNotion(client)
-        fake.trash["img"] = {**hosted("img"), "archived": True, "parent": {"page_id": "page"}}
+        fake.trash["img"] = {**hosted("img"), "in_trash": True, "parent": {"page_id": "page"}}
         client.upload_file = MagicMock(side_effect=NotionAPIError(400, "validation_error", "too large", "POST", "/file_uploads"))
         result = client.restore_page_from_snapshot("page", str(path))
         assert result["restored_from_trash"] == {"image": 1} and result["uploaded"] == 0
@@ -567,7 +567,7 @@ class TestCopy:
         assert out["blocks_copied"] == 2 and out["skipped"] == {} and out["original_archived"] is True
         assert client.create_page.call_args.kwargs["title"] == "Deal"
         assert client.create_page.call_args.kwargs["icon"] == "🔬"
-        client._patch.assert_called_once_with("/pages/src", {"archived": True})
+        client._patch.assert_called_once_with("/pages/src", {"in_trash": True})
 
     def test_skipped_blocks_keep_original(self, client):
         self._setup(client, [para("a"), {"type": "child_database", "child_database": {"title": "DB"}}])
@@ -591,7 +591,7 @@ class TestCopy:
         self._setup(client, [para("a")], fail=NotionAPIError(400, "validation_error", "boom", "PATCH", "/x"))
         with pytest.raises(NotionAPIError):
             client.copy_page_to_parent("src", "dst")
-        client._patch.assert_called_once_with("/pages/new", {"archived": True})
+        client._patch.assert_called_once_with("/pages/new", {"in_trash": True})
 
 
 class TestPagesAndBlocks:
@@ -604,15 +604,15 @@ class TestPagesAndBlocks:
 
     def test_create_and_update_page_bodies(self, client):
         client._post = MagicMock(return_value={"id": "p"})
-        client.create_page("par", "T", parent_type="database_id", children=[para("x")], icon="🧪", cover_url="https://c", extra_properties={"Status": {"status": {"name": "Done"}}})
+        client.create_page("par", "T", parent_type="data_source_id", children=[para("x")], icon="🧪", cover_url="https://c", extra_properties={"Status": {"status": {"name": "Done"}}})
         body = client._post.call_args.args[1]
-        assert body["parent"] == {"database_id": "par"} and "Status" in body["properties"]
+        assert body["parent"] == {"type": "data_source_id", "data_source_id": "par"} and "Status" in body["properties"]
         assert body["icon"]["emoji"] == "🧪" and body["cover"]["external"]["url"] == "https://c"
         client._patch = MagicMock(return_value={"id": "p"})
         client.update_page("p", properties={"a": 1}, icon="x", cover_url="https://c", archived=True)
-        assert set(client._patch.call_args.args[1]) == {"properties", "icon", "cover", "archived"}
+        assert set(client._patch.call_args.args[1]) == {"properties", "icon", "cover", "in_trash"}
         client.restore_page("p")
-        assert client._patch.call_args.args == ("/pages/p", {"archived": False})
+        assert client._patch.call_args.args == ("/pages/p", {"in_trash": False})
 
     def test_pagination(self, client):
         pages = [
@@ -635,6 +635,7 @@ class TestPagesAndBlocks:
         assert client.get_block_children_deep("root", max_depth=0) == []
 
     def test_query_truncation_flag(self, client):
+        client.resolve_data_source = MagicMock(return_value={"id": "ds", "properties": {}})
         client._post = MagicMock(return_value={"results": [{}] * 100, "has_more": True, "next_cursor": "c"})
         rows, truncated = client.query_database_page("db", filter={"a": 1}, sorts=[{"b": 2}])
         assert len(rows) == 500 and truncated is True and client._post.call_count == 5
@@ -646,7 +647,7 @@ class TestPagesAndBlocks:
         client._post = MagicMock(return_value={"results": []})
         client.search("q", filter_type="database", page_size=500)
         assert client._post.call_args.args[1]["page_size"] == 100
-        assert client._post.call_args.args[1]["filter"]["value"] == "database"
+        assert client._post.call_args.args[1]["filter"]["value"] == "data_source"
         client.search_pages("q", page_size=0)
         assert client._post.call_args.args[1]["page_size"] == 1
 
@@ -661,18 +662,18 @@ class TestPagesAndBlocks:
         client._patch = MagicMock(side_effect=lambda path, body: {"results": [{"id": f"n{i}"} for i in range(len(body["children"]))] + [{"id": "old-sibling"}]})
         created = client.append_children("p", [para("x")] * 150, after="anchor")
         assert len(created) == 150 and "old-sibling" not in [b["id"] for b in created]
-        assert [c.args[1].get("after") for c in client._patch.call_args_list] == ["anchor", "n99"]
+        assert [c.args[1]["position"]["after_block"]["id"] for c in client._patch.call_args_list] == ["anchor", "n99"]
         client._patch.reset_mock()
         client.append_children("p", [para("x")] * 150, at_start=True)
         first, second = (c.args[1] for c in client._patch.call_args_list)
         assert first["position"] == {"type": "start"} and "after" not in first
-        assert second["after"] == "n99" and "position" not in second
+        assert second["position"] == {"type": "after_block", "after_block": {"id": "n99"}} and "after" not in second
 
     def test_insert_after_and_prepend(self, client):
         client.get_block = MagicMock(return_value={"parent": {"page_id": "par"}})
         client._patch = MagicMock(return_value={"results": [{"id": "n"}, {"id": "old-sibling"}]})
         assert client.insert_blocks_after("b", [para("x")]) == [{"id": "n"}]
-        assert client._patch.call_args.args == ("/blocks/par/children", {"children": [para("x")], "after": "b"})
+        assert client._patch.call_args.args == ("/blocks/par/children", {"children": [para("x")], "position": {"type": "after_block", "after_block": {"id": "b"}}})
         client.prepend_children("par", [para("x")])
         assert client._patch.call_args.args[1]["position"] == {"type": "start"}
         client.get_block = MagicMock(return_value={"parent": {"workspace": True}})
